@@ -80,6 +80,14 @@ void            printkinit(void);
 
 // proc.c
 int             getprocs(uint64, int);
+int             setburst(int, int);
+void            policy_init(void);
+void            policy_new(struct proc *);
+void            policy_ready(struct proc *, uint64);
+uint64          policy_floor(void);
+struct proc*    policy_pick(void);
+void            policy_age(void);
+void            policy_tick(void);
 int             cpuid(void);
 void            kexit(int);
 int             kfork(void);

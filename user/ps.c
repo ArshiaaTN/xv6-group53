@@ -22,12 +22,20 @@ main(void)
     exit(1);
   }
 
-  printf("PID PPID STATE SIZE NAME\n");
+  int mlfq = count > 0 && entries[0].queue > 0;
+  printf("PID PPID STATE SIZE NAME");
+  if (mlfq)
+    printf(" QUEUE WAIT BURST CONFIDENCE");
+  printf("\n");
   for (int i = 0; i < count; i++) {
     struct pinfo *p = &entries[i];
     const char *state = p->state >= UNUSED && p->state <= ZOMBIE
                           ? states[p->state] : "?";
-    printf("%d %d %s %lu %s\n", p->pid, p->ppid, state, p->sz, p->name);
+    printf("%d %d %s %lu %s", p->pid, p->ppid, state, p->sz, p->name);
+    if (mlfq)
+      printf(" %d %u %d %d", p->queue, p->wait_ticks, p->burst_time,
+             p->confidence);
+    printf("\n");
   }
   exit(0);
 }

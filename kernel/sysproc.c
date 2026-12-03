@@ -79,6 +79,16 @@ sys_getprocs(void)
 }
 
 uint64
+sys_setburst(void)
+{
+  int burst, confidence;
+
+  argint(0, &burst);
+  argint(1, &confidence);
+  return setburst(burst, confidence);
+}
+
+uint64
 sys_pause(void)
 {
   int n;

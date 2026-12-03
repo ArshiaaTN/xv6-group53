@@ -55,6 +55,10 @@ getprocs(uint64 dst, int max)
       info->state = p->state;
       info->sz = p->sz;
       safestrcpy(info->name, p->name, sizeof(info->name));
+      info->queue = p->queue;
+      info->wait_ticks = p->wait_ticks;
+      info->burst_time = p->burst_time;
+      info->confidence = p->confidence;
     }
     release(&p->lock);
   }
@@ -92,6 +96,7 @@ procinit(void)
 
   initlock(&pid_lock, "nextpid");
   initlock(&wait_lock, "wait_lock");
+  policy_init();
   for (p = proc; p < &proc[NPROC]; p++) {
     initlock(&p->lock, "proc");
     p->state = UNUSED;
@@ -165,6 +170,7 @@ allocproc(void)
 found:
   p->pid = allocpid();
   p->state = USED;
+  policy_new(p);
 
   // Allocate a trapframe page.
   if ((p->trapframe = (struct trapframe *)kalloc()) == 0) {
@@ -266,6 +272,9 @@ userinit(void)
 
   p->cwd = namei("/");
 
+  if (p->queue)
+    p->queue = 1;
+  policy_ready(p, 0);
   p->state = RUNNABLE;
 
   release(&p->lock);
@@ -309,6 +318,9 @@ kfork(void)
   if ((np = allocproc()) == 0) {
     return -1;
   }
+  // The initial process forks the interactive shell, including on restart.
+  if (np->queue && p == initproc)
+    np->queue = 1;
 
   // Copy user memory from parent to child.
   if (uvmcopy(p->pagetable, np->pagetable, p->sz) < 0) {
@@ -340,7 +352,9 @@ kfork(void)
   np->parent = p;
   release(&wait_lock);
 
+  uint64 floor = policy_floor();
   acquire(&np->lock);
+  policy_ready(np, floor);
   np->state = RUNNABLE;
   release(&np->lock);
 
@@ -461,6 +475,20 @@ kwait(uint64 addr)
   }
 }
 
+// The process lock is handed off across swtch in both directions.
+static void
+runproc(struct cpu *c, struct proc *p)
+{
+  p->state = RUNNING;
+  p->wait_ticks = 0;
+  p->slice_ticks = 0;
+  c->proc = p;
+  swtch(&c->context, &p->context);
+  // Don't re-enable interrupts on release.
+  mycpu()->intena = 0;
+  c->proc = 0;
+}
+
 // Per-CPU process scheduler.
 // Each CPU calls scheduler() after setting itself up.
 // Scheduler never returns.  It loops, doing:
@@ -471,7 +499,6 @@ kwait(uint64 addr)
 void
 scheduler(void)
 {
-  struct proc *p;
   struct cpu *c = mycpu();
 
   c->proc = 0;
@@ -485,26 +512,23 @@ scheduler(void)
     intr_off();
 
     int found = 0;
-    for (p = proc; p < &proc[NPROC]; p++) {
+#if defined(SCHED_RR)
+    for (struct proc *p = proc; p < &proc[NPROC]; p++) {
       acquire(&p->lock);
       if (p->state == RUNNABLE) {
-        // Switch to chosen process.  It is the process's job
-        // to release its lock and then reacquire it
-        // before jumping back to us.
-        p->state = RUNNING;
-        c->proc = p;
-        swtch(&c->context, &p->context);
-
-        // Don't re-enable interrupts on release.
-        mycpu()->intena = 0;
-
-        // Process is done running for now.
-        // It should have changed its p->state before coming back.
-        c->proc = 0;
+        runproc(c, p);
         found = 1;
       }
       release(&p->lock);
     }
+#else
+    struct proc *p = policy_pick();
+    if (p) {
+      runproc(c, p);
+      release(&p->lock);
+      found = 1;
+    }
+#endif
     if (found == 0) {
       // nothing to run; stop running on this core until an interrupt.
       asm volatile("wfi");
@@ -619,6 +643,7 @@ void
 wakeup(void *chan)
 {
   struct proc *p;
+  uint64 floor = policy_floor();
 
   for (p = proc; p < &proc[NPROC]; p++) {
     acquire(&p->lock);
@@ -630,6 +655,7 @@ wakeup(void *chan)
       // If this waiting process has gotten so far as to actually
       // go to sleep, also set it back to RUNNING.
       if (p->state == SLEEPING) {
+        policy_ready(p, floor);
         p->state = RUNNABLE;
       }
     }
@@ -648,12 +674,14 @@ kkill(int pid)
   if (pid == 0)
     return -1;
 
+  uint64 floor = policy_floor();
   for (p = proc; p < &proc[NPROC]; p++) {
     acquire(&p->lock);
     if (p->pid == pid) {
       p->killed = 1;
       if (p->state == SLEEPING) {
         // Wake process from sleep().
+        policy_ready(p, floor);
         p->state = RUNNABLE;
       }
       release(&p->lock);

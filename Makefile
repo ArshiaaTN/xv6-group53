@@ -13,6 +13,7 @@ OBJS = \
   $K/main.o \
   $K/vm.o \
   $K/proc.o \
+  $K/schedpolicy.o \
   $K/swtch.o \
   $K/trampoline.o \
   $K/trap.o \
@@ -79,6 +80,22 @@ CFLAGS += -fno-builtin-free
 CFLAGS += -fno-builtin-memcpy -Wno-main
 CFLAGS += -fno-builtin-printf -fno-builtin-fprintf -fno-builtin-vprintf
 CFLAGS += -I.
+SCHEDULER ?= RR
+ifneq ($(words $(filter $(SCHEDULER),RR MLFQ CFS)),1)
+$(error SCHEDULER must be RR, MLFQ, or CFS)
+endif
+CFLAGS += -DSCHED_$(SCHEDULER)
+ifeq ($(MLFQ_TRACE),1)
+CFLAGS += -DMLFQ_TRACE
+endif
+SCHED_CONFIG = .sched-$(SCHEDULER)-$(if $(filter 1,$(MLFQ_TRACE)),trace,normal)
+
+$(SCHED_CONFIG):
+	rm -f .sched-*
+	touch $@
+
+$K/proc.o $K/schedpolicy.o $K/sysproc.o $K/trap.o: $(SCHED_CONFIG)
+
 CFLAGS += $(shell $(CC) -fno-stack-protector -E -x c /dev/null >/dev/null 2>&1 && echo -fno-stack-protector)
 
 # Disable PIE when possible (for Ubuntu 16.10 toolchain)
@@ -91,6 +108,7 @@ endif
 
 LDFLAGS = -z max-page-size=4096
 
+.DEFAULT_GOAL := $K/kernel
 $K/kernel: $(OBJS) $K/kernel.ld
 	$(LD) $(LDFLAGS) -T $K/kernel.ld -o $K/kernel $(OBJS) 
 	$(OBJDUMP) -S $K/kernel > $K/kernel.asm
@@ -153,6 +171,7 @@ UPROGS=\
 	$U/_sync\
 	$U/_ps\
 	$U/_getprocstest\
+	$U/_mlfqtest\
 
 fs.img: mkfs/mkfs README $(UPROGS)
 	mkfs/mkfs fs.img README $(UPROGS)
@@ -163,7 +182,7 @@ clean:
 	rm -f *.tex *.dvi *.idx *.aux *.log *.ind *.ilg \
 	*/*.o */*.d */*.asm */*.sym \
 	$K/kernel fs.img \
-	mkfs/mkfs .gdbinit \
+	mkfs/mkfs .gdbinit .sched-* \
         $U/usys.S \
 	$(UPROGS)
 
@@ -181,6 +200,7 @@ QEMUOPTS = -machine virt -bios none -kernel $K/kernel -m 128M -smp $(CPUS) -nogr
 QEMUOPTS += -global virtio-mmio.force-legacy=false
 QEMUOPTS += -drive file=fs.img,if=none,format=raw,id=x0
 QEMUOPTS += -device virtio-blk-device,drive=x0,bus=virtio-mmio-bus.0
+QEMUOPTS += $(QEMU_EXTRA)
 
 qemu: check-qemu-version $K/kernel fs.img
 	$(QEMU) $(QEMUOPTS)

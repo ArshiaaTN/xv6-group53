@@ -59,9 +59,23 @@ sys_sbrk(void)
       return -1;
     if (addr + n > TRAPFRAME)
       return -1;
-    myproc()->sz += n;
+    struct proc *p = myproc();
+    acquire(&p->lock);
+    p->sz += n;
+    release(&p->lock);
   }
   return addr;
+}
+
+uint64
+sys_getprocs(void)
+{
+  uint64 buf;
+  int max;
+
+  argaddr(0, &buf);
+  argint(1, &max);
+  return getprocs(buf, max);
 }
 
 uint64

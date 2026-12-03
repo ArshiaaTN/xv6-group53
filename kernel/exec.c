@@ -127,12 +127,14 @@ kexec(char *path, char **argv)
   for (last = s = path; *s; s++)
     if (*s == '/')
       last = s + 1;
+  acquire(&p->lock);
   safestrcpy(p->name, last, sizeof(p->name));
 
   // Commit to the user image.
   oldpagetable = p->pagetable;
   p->pagetable = pagetable;
   p->sz = sz;
+  release(&p->lock);
   p->trapframe->epc = elf.entry; // initial program counter = ulib.c:start()
   p->trapframe->sp = sp;         // initial stack pointer
   proc_freepagetable(oldpagetable, oldsz);

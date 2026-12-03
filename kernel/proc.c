@@ -26,6 +26,47 @@ extern char trampoline[]; // trampoline.S
 // must be acquired before any p->lock.
 struct spinlock wait_lock;
 
+_Static_assert(NPROC * sizeof(struct pinfo) <= PGSIZE, "pinfo buffer too large");
+
+int
+getprocs(uint64 dst, int max)
+{
+  struct proc *caller = myproc();
+  int count = 0;
+
+  if (dst == 0 || dst >= caller->sz || max < 0)
+    return -1;
+  if (max == 0)
+    return 0;
+
+  // Use a page instead of putting the process table on the kernel stack.
+  struct pinfo *snapshot = (struct pinfo *)kalloc();
+  if (snapshot == 0)
+    return -1;
+  memset(snapshot, 0, NPROC * sizeof(*snapshot));
+
+  acquire(&wait_lock);
+  for (struct proc *p = proc; p < &proc[NPROC] && count < max; p++) {
+    acquire(&p->lock);
+    if (p->state != UNUSED) {
+      struct pinfo *info = &snapshot[count++];
+      info->pid = p->pid;
+      info->ppid = p->parent ? p->parent->pid : 0;
+      info->state = p->state;
+      info->sz = p->sz;
+      safestrcpy(info->name, p->name, sizeof(info->name));
+    }
+    release(&p->lock);
+  }
+  release(&wait_lock);
+
+  if (copyout(caller->pagetable, caller->sz, dst, (char *)snapshot,
+              count * sizeof(*snapshot)) < 0)
+    count = -1;
+  kfree(snapshot);
+  return count;
+}
+
 // Allocate a page for each process's kernel stack.
 // Map it high in memory, followed by an invalid
 // guard page.
@@ -249,7 +290,9 @@ growproc(int n)
   } else if (n < 0) {
     sz = uvmdealloc(p->pagetable, sz, sz + n);
   }
+  acquire(&p->lock);
   p->sz = sz;
+  release(&p->lock);
   return 0;
 }
 

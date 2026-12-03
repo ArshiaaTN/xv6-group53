@@ -89,6 +89,16 @@ sys_setburst(void)
 }
 
 uint64
+sys_setnice(void)
+{
+  int pid, nice;
+
+  argint(0, &pid);
+  argint(1, &nice);
+  return setnice(pid, nice);
+}
+
+uint64
 sys_pause(void)
 {
   int n;

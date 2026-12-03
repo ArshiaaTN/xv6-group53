@@ -170,6 +170,9 @@ allocproc(void)
 found:
   p->pid = allocpid();
   p->state = USED;
+  p->nice = 0;
+  p->weight = 1024;
+  p->vruntime = 0;
   policy_new(p);
 
   // Allocate a trapframe page.
@@ -769,6 +772,9 @@ procdump(void)
     else
       state = "???";
     printk("%d %s %s", p->pid, state, p->name);
+#ifdef SCHED_CFS
+    printk(" nice=%d vruntime=%lu", p->nice, p->vruntime);
+#endif
     printk("\n");
   }
 }

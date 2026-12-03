@@ -7,6 +7,35 @@
 
 extern struct proc proc[NPROC];
 
+#define NICE_MIN (-20)
+#define NICE_MAX 19
+
+// Integer weights for the 40 nice levels, indexed from NICE_MIN.
+static const uint nice_weights[] = {
+  88761, 71755, 56483, 46273, 36291, 29154, 23254, 18705, 14949, 11916,
+   9548,  7620,  6100,  4904,  3906,  3121,  2501,  1991,  1586,  1277,
+   1024,   820,   655,   526,   423,   335,   272,   215,   172,   137,
+    110,    87,    70,    56,    45,    36,    29,    23,    18,    15,
+};
+
+int
+setnice(int pid, int nice)
+{
+  if (pid <= 0 || nice < NICE_MIN || nice > NICE_MAX)
+    return -1;
+  for (struct proc *p = proc; p < &proc[NPROC]; p++) {
+    acquire(&p->lock);
+    if (p->pid == pid && p->state != UNUSED && p->state != ZOMBIE) {
+      p->nice = nice;
+      p->weight = nice_weights[nice - NICE_MIN];
+      release(&p->lock);
+      return 0;
+    }
+    release(&p->lock);
+  }
+  return -1;
+}
+
 #if defined(SCHED_MLFQ)
 #define RR_QUANTUM 5
 #define AGING_TICKS 800
@@ -194,6 +223,88 @@ setburst(int burst, int confidence)
   p->confidence = confidence;
   release(&p->lock);
   return 0;
+}
+
+#elif defined(SCHED_CFS)
+
+#define CFS_PERIOD 12
+#define CFS_MIN_GRAN 2
+#define VRUNTIME_SCALE 1000
+
+static struct spinlock choice_lock;
+
+void
+policy_init(void)
+{
+  initlock(&choice_lock, "scheduler choice");
+}
+
+void policy_new(struct proc *p) {}
+void policy_age(void) {}
+int setburst(int burst, int confidence) { return -1; }
+
+uint64
+policy_floor(void)
+{
+  uint64 min = ~(uint64)0;
+  for (struct proc *p = proc; p < &proc[NPROC]; p++) {
+    acquire(&p->lock);
+    if ((p->state == RUNNABLE || p->state == RUNNING) && p->vruntime < min)
+      min = p->vruntime;
+    release(&p->lock);
+  }
+  return min == ~(uint64)0 ? 0 : min;
+}
+
+void
+policy_ready(struct proc *p, uint64 floor)
+{
+  if (p->vruntime < floor)
+    p->vruntime = floor;
+}
+
+struct proc *
+policy_pick(void)
+{
+  acquire(&choice_lock);
+  struct proc *best = 0;
+  uint64 min = 0;
+  uint total_weight = 0, selected_weight = 0;
+  int first_pid = 0;
+
+  for (struct proc *p = proc; p < &proc[NPROC]; p++) {
+    acquire(&p->lock);
+    if (p->state == RUNNABLE || p->state == RUNNING)
+      total_weight += p->weight;
+    if (p->state == RUNNABLE &&
+        (!best || p->vruntime < min ||
+         (p->vruntime == min && p->pid < first_pid))) {
+      best = p;
+      min = p->vruntime;
+      first_pid = p->pid;
+      selected_weight = p->weight;
+    }
+    release(&p->lock);
+  }
+  if (best) {
+    acquire(&best->lock);
+    uint budget = (CFS_PERIOD * selected_weight + total_weight / 2) / total_weight;
+    best->slice_budget = budget < CFS_MIN_GRAN ? CFS_MIN_GRAN : budget;
+  }
+  release(&choice_lock);
+  return best;
+}
+
+void
+policy_tick(void)
+{
+  struct proc *p = myproc();
+  acquire(&p->lock);
+  p->vruntime += (uint64)1024 * VRUNTIME_SCALE / p->weight;
+  int expired = ++p->slice_ticks >= p->slice_budget;
+  release(&p->lock);
+  if (expired)
+    yield();
 }
 
 #else

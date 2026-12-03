@@ -95,6 +95,10 @@ struct proc {
   int burst_time;
   int confidence;
   uint slice_ticks;
+  uint slice_budget;
+  int nice;
+  uint weight;
+  uint64 vruntime;
 
   // wait_lock must be held when using this:
   struct proc *parent; // Parent process

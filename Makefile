@@ -81,7 +81,10 @@ CFLAGS += -fno-builtin-memcpy -Wno-main
 CFLAGS += -fno-builtin-printf -fno-builtin-fprintf -fno-builtin-vprintf
 CFLAGS += -I.
 SCHEDULER ?= RR
-ifneq ($(words $(filter $(SCHEDULER),RR MLFQ CFS)),1)
+ifneq ($(words $(SCHEDULER)),1)
+$(error SCHEDULER must be RR, MLFQ, or CFS)
+endif
+ifeq ($(filter RR MLFQ CFS,$(SCHEDULER)),)
 $(error SCHEDULER must be RR, MLFQ, or CFS)
 endif
 CFLAGS += -DSCHED_$(SCHEDULER)
@@ -172,6 +175,7 @@ UPROGS=\
 	$U/_ps\
 	$U/_getprocstest\
 	$U/_mlfqtest\
+	$U/_cfstest\
 
 fs.img: mkfs/mkfs README $(UPROGS)
 	mkfs/mkfs fs.img README $(UPROGS)

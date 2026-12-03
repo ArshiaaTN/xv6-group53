@@ -81,6 +81,7 @@ void            printkinit(void);
 // proc.c
 int             getprocs(uint64, int);
 int             setburst(int, int);
+int             setnice(int, int);
 void            policy_init(void);
 void            policy_new(struct proc *);
 void            policy_ready(struct proc *, uint64);

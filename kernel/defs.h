@@ -85,6 +85,7 @@ int             setnice(int, int);
 void            policy_init(void);
 void            policy_new(struct proc *);
 void            policy_ready(struct proc *, uint64);
+void            policy_publish(void);
 uint64          policy_floor(void);
 struct proc*    policy_pick(void);
 void            policy_age(void);

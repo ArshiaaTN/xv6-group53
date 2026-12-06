@@ -59,13 +59,15 @@ getprocs(uint64 dst, int max)
       info->wait_ticks = p->wait_ticks;
       info->burst_time = p->burst_time;
       info->confidence = p->confidence;
+      info->vruntime = p->vruntime;
     }
     release(&p->lock);
   }
   release(&wait_lock);
 
-  if (copyout(caller->pagetable, caller->sz, dst, (char *)snapshot,
-              count * sizeof(*snapshot)) < 0)
+  uint64 bytes = count * sizeof(*snapshot);
+  if (bytes > caller->sz - dst ||
+      copyout(caller->pagetable, caller->sz, dst, (char *)snapshot, bytes) < 0)
     count = -1;
   kfree(snapshot);
   return count;
@@ -279,6 +281,7 @@ userinit(void)
     p->queue = 1;
   policy_ready(p, 0);
   p->state = RUNNABLE;
+  policy_publish();
 
   release(&p->lock);
 }
@@ -359,6 +362,7 @@ kfork(void)
   acquire(&np->lock);
   policy_ready(np, floor);
   np->state = RUNNABLE;
+  policy_publish();
   release(&np->lock);
 
   return pid;
@@ -573,6 +577,7 @@ yield(void)
   struct proc *p = myproc();
   acquire(&p->lock);
   p->state = RUNNABLE;
+  policy_publish();
   sched();
   release(&p->lock);
 }
@@ -660,6 +665,7 @@ wakeup(void *chan)
       if (p->state == SLEEPING) {
         policy_ready(p, floor);
         p->state = RUNNABLE;
+        policy_publish();
       }
     }
     release(&p->lock);
@@ -686,6 +692,7 @@ kkill(int pid)
         // Wake process from sleep().
         policy_ready(p, floor);
         p->state = RUNNABLE;
+        policy_publish();
       }
       release(&p->lock);
       return 0;

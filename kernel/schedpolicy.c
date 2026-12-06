@@ -46,11 +46,15 @@ static uint random_state = 1;
 static int rr_cursor;
 static uint64 wall_tick;
 static uint64 enqueue_order;
+static uint64 ready_version;
 
 struct candidate {
   int index;
   int burst;
   int confidence;
+#ifdef MLFQ_TRACE
+  int pid;
+#endif
 };
 
 static void
@@ -63,9 +67,17 @@ record_entry(struct proc *p)
 static int
 draw(void)
 {
-  // The unsigned 32-bit LCG wraps modulo 2^32.
+  // Modulo 2^32 has a full period because the increment is odd
+  // and the multiplier is 1 modulo 4.
   random_state = 1664525U * random_state + 1013904223U;
   return random_state % 100;
+}
+
+// Called with the process lock held after publishing a runnable change.
+void
+policy_publish(void)
+{
+  __atomic_add_fetch(&ready_version, 1, __ATOMIC_SEQ_CST);
 }
 
 void
@@ -104,6 +116,7 @@ policy_pick(void)
 {
   acquire(&choice_lock);
   for (;;) {
+    uint64 version = __atomic_load_n(&ready_version, __ATOMIC_SEQ_CST);
     struct candidate sjf[NPROC];
     int nsjf = 0, index = -1, queue = 0;
     uint64 first_tick = 0, first_order = 0;
@@ -115,13 +128,27 @@ policy_pick(void)
       acquire(&p->lock);
       if (p->state == RUNNABLE) {
         if (p->queue == 1) {
+          if (version != __atomic_load_n(&ready_version, __ATOMIC_SEQ_CST)) {
+            release(&p->lock);
+            index = -2;
+            break;
+          }
           // Retain the selected process lock through the context switch.
           rr_cursor = (i + 1) % NPROC;
+#ifdef MLFQ_TRACE
+          if (p->wait_ticks > 0)
+            printk("mlfq: rr pick pid=%d wait=%u\n", p->pid, p->wait_ticks);
+#endif
           release(&choice_lock);
           return p;
         }
         if (p->queue == 2) {
-          struct candidate next = {i, p->burst_time, p->confidence};
+          struct candidate next = {
+            .index = i, .burst = p->burst_time, .confidence = p->confidence,
+#ifdef MLFQ_TRACE
+            .pid = p->pid,
+#endif
+          };
           int pos = nsjf++;
           while (pos > 0 && sjf[pos - 1].burst > next.burst) {
             sjf[pos] = sjf[pos - 1];
@@ -138,10 +165,25 @@ policy_pick(void)
       release(&p->lock);
     }
 
+    if (index == -2 || version != __atomic_load_n(&ready_version, __ATOMIC_SEQ_CST))
+      continue;
+
     if (nsjf) {
       int pos = 0;
-      while (pos + 1 < nsjf && draw() > sjf[pos].confidence)
+      while (pos + 1 < nsjf) {
+        int roll = draw();
+#ifdef MLFQ_TRACE
+        printk("mlfq: sjf pid=%d burst=%d confidence=%d draw=%d\n",
+               sjf[pos].pid, sjf[pos].burst, sjf[pos].confidence, roll);
+#endif
+        if (roll <= sjf[pos].confidence)
+          break;
         pos++;
+      }
+#ifdef MLFQ_TRACE
+      printk("mlfq: sjf pick pid=%d fallback=%d\n",
+             sjf[pos].pid, nsjf > 1 && pos + 1 == nsjf);
+#endif
       index = sjf[pos].index;
       queue = 2;
     } else if (first_index >= 0) {
@@ -154,7 +196,8 @@ policy_pick(void)
     }
     struct proc *p = &proc[index];
     acquire(&p->lock);
-    if (p->state == RUNNABLE && p->queue == queue) {
+    if (p->state == RUNNABLE && p->queue == queue &&
+        version == __atomic_load_n(&ready_version, __ATOMIC_SEQ_CST)) {
       release(&choice_lock);
       return p;
     }
@@ -169,11 +212,17 @@ policy_age(void)
   __atomic_add_fetch(&wall_tick, 1, __ATOMIC_RELAXED);
   for (struct proc *p = proc; p < &proc[NPROC]; p++) {
     acquire(&p->lock);
-    if (p->state == RUNNABLE && p->queue > 1 &&
-        ++p->wait_ticks >= AGING_TICKS) {
+    if (p->state == RUNNABLE)
+      p->wait_ticks++;
+#ifdef MLFQ_TRACE
+    if (p->state == RUNNABLE && p->queue > 1 && p->wait_ticks == AGING_TICKS - 1)
+      printk("mlfq: pid=%d queue=%d wait=%u\n", p->pid, p->queue, p->wait_ticks);
+#endif
+    if (p->state == RUNNABLE && p->queue > 1 && p->wait_ticks >= AGING_TICKS) {
       p->queue--;
       p->wait_ticks = 0;
       record_entry(p);
+      policy_publish();
 #ifdef MLFQ_TRACE
       printk("mlfq: pid=%d promoted to queue=%d after %d ticks\n",
              p->pid, p->queue, AGING_TICKS);
@@ -241,6 +290,7 @@ policy_init(void)
 
 void policy_new(struct proc *p) {}
 void policy_age(void) {}
+void policy_publish(void) {}
 int setburst(int burst, int confidence) { return -1; }
 
 uint64
@@ -312,6 +362,7 @@ policy_tick(void)
 void policy_init(void) {}
 void policy_new(struct proc *p) {}
 void policy_ready(struct proc *p, uint64 floor) {}
+void policy_publish(void) {}
 uint64 policy_floor(void) { return 0; }
 void policy_age(void) {}
 void policy_tick(void) { yield(); }

@@ -13,6 +13,7 @@ struct pinfo {
   uint wait_ticks;
   int burst_time;
   int confidence;
+  uint64 vruntime;
 };
 
 #endif

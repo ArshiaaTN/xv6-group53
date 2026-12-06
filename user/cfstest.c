@@ -1,4 +1,6 @@
 #include "kernel/types.h"
+#include "kernel/param.h"
+#include "kernel/pinfo.h"
 #include "user/user.h"
 
 static void
@@ -15,6 +17,85 @@ struct result {
   uint64 iterations;
 };
 
+static struct pinfo
+lookup(int pid)
+{
+  static struct pinfo entries[NPROC];
+  int count = getprocs(entries, NPROC);
+  for (int i = 0; i < count; i++)
+    if (entries[i].pid == pid)
+      return entries[i];
+  check(0, "missing process");
+  return (struct pinfo){0};
+}
+
+static void
+placement_and_tie(void)
+{
+  int hold_slot[2], gate[2], order[2], status;
+  check(pipe(hold_slot) == 0 && pipe(gate) == 0 && pipe(order) == 0,
+        "placement pipes");
+  int placeholder = fork();
+  check(placeholder >= 0, "reserve earlier process slot");
+  if (placeholder == 0) {
+    char byte;
+    close(hold_slot[1]);
+    read(hold_slot[0], &byte, 1);
+    exit(0);
+  }
+  close(hold_slot[0]);
+  int older = fork();
+  check(older >= 0, "fork sleeper");
+  if (older == 0) {
+    char byte;
+    close(gate[1]);
+    close(hold_slot[1]);
+    check(read(gate[0], &byte, 1) == 0, "wake gate");
+    int pid = getpid();
+    check(write(order[1], &pid, sizeof(pid)) == sizeof(pid), "record older");
+    exit(0);
+  }
+  close(hold_slot[1]);
+  close(gate[0]);
+  check(wait(&status) == placeholder && status == 0, "free earlier slot");
+  for (int i = 0; i < 30 && lookup(older).state != SLEEPING; i++)
+    pause(1);
+  struct pinfo asleep = lookup(older);
+  check(asleep.state == SLEEPING, "older process asleep");
+
+  int end = uptime() + 30;
+  volatile uint work = 0;
+  while (uptime() < end)
+    for (int i = 0; i < 8192; i++)
+      work++;
+
+  uint64 floor = lookup(getpid()).vruntime;
+  check(floor > asleep.vruntime, "running process advanced beyond sleeper");
+  close(gate[1]);
+  int newer = fork();
+  check(newer >= 0, "fork newer into earlier slot");
+  if (newer == 0) {
+    int pid = getpid();
+    check(write(order[1], &pid, sizeof(pid)) == sizeof(pid), "record newer");
+    exit(0);
+  }
+  check(newer > older, "newer PID");
+  close(order[1]);
+  uint64 woke = lookup(older).vruntime;
+  uint64 born = lookup(newer).vruntime;
+  check(woke >= floor && born >= floor, "wakeup and fork get CFS floor");
+  check(woke == born, "contenders have equal virtual runtime");
+  int first, second;
+  check(read(order[0], &first, sizeof(first)) == sizeof(first) &&
+        read(order[0], &second, sizeof(second)) == sizeof(second), "CFS order");
+  check(first == older && second == newer, "equal vruntime uses lower PID");
+  close(order[0]);
+  for (int i = 0; i < 2; i++)
+    check(wait(&status) > 0 && status == 0, "placement child exit");
+  printf("CFS placement: old=%lu floor=%lu woke=%lu fork=%lu; tie=%d before %d\n",
+         asleep.vruntime, floor, woke, born, first, second);
+}
+
 int
 main(int argc, char **argv)
 {
@@ -26,6 +107,8 @@ main(int argc, char **argv)
         setnice(pid, -21) == -1 && setnice(pid, 20) == -1, "invalid setnice");
   check(setnice(pid, -20) == 0 && setnice(pid, 19) == 0 &&
         setnice(pid, 0) == 0, "valid nice endpoints");
+  if (!rr)
+    placement_and_tie();
 
   int gate[2], ready[2], done[2];
   const int values[] = {0, 5};

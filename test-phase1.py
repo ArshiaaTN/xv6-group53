@@ -130,6 +130,8 @@ def main():
                     console.command(f"usertests {test}", "ALL TESTS PASSED")
         elif cpus == 1:
             console.command("cfstest rr" if scheduler == "RR" else "cfstest", "cfstest: PASS")
+        elif scheduler == "CFS":
+            console.command(f"cfstest smp {cpus}", "cfstest smp: PASS")
         if args.regression and scheduler != "MLFQ":
             console.command("usertests -q", "ALL TESTS PASSED", 300)
         print(f"host: PASS {scheduler} CPUS={cpus}")

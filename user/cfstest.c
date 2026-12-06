@@ -17,6 +17,11 @@ struct result {
   uint64 iterations;
 };
 
+struct smp_result {
+  int index;
+  uint ticks;
+};
+
 static struct pinfo
 lookup(int pid)
 {
@@ -96,11 +101,90 @@ placement_and_tie(void)
          asleep.vruntime, floor, woke, born, first, second);
 }
 
+static void
+multicore(int cpus)
+{
+  int workers = 2 * cpus;
+  int gate[2], ready[2], done[2], deadlines[2 * NCPU];
+  uint completed = 0;
+  uint64 total_ticks = 0;
+  const int duration = 100;
+
+  check(pipe(gate) == 0 && pipe(ready) == 0 && pipe(done) == 0, "SMP pipes");
+  for (int i = 0; i < workers; i++) {
+    int pid = fork();
+    check(pid >= 0, "SMP worker fork");
+    if (pid == 0) {
+      char byte = 0;
+      int end;
+      close(gate[1]);
+      close(ready[0]);
+      close(done[0]);
+      check(write(ready[1], &byte, 1) == 1, "SMP worker ready");
+      close(ready[1]);
+      check(read(gate[0], &end, sizeof(end)) == sizeof(end), "SMP deadline");
+      close(gate[0]);
+
+      int self = getpid();
+      uint64 start = lookup(self).vruntime;
+      volatile uint work = 0;
+      while (uptime() < end)
+        for (int j = 0; j < 8192; j++)
+          work++;
+      uint64 finish = lookup(self).vruntime;
+      check(finish > start, "SMP worker advanced vruntime");
+      // Workers keep nice=0, so 1000 units of vruntime equal one CPU tick.
+      struct smp_result sample = {i, (finish - start) / 1000};
+      check(write(done[1], &sample, sizeof(sample)) == sizeof(sample), "SMP result");
+      exit(0);
+    }
+  }
+  close(gate[0]);
+  close(ready[1]);
+  close(done[1]);
+  for (int i = 0; i < workers; i++) {
+    char byte;
+    check(read(ready[0], &byte, 1) == 1, "SMP ready signal");
+  }
+  close(ready[0]);
+  int end = uptime() + duration;
+  for (int i = 0; i < workers; i++)
+    deadlines[i] = end;
+  int bytes = workers * sizeof(deadlines[0]);
+  check(write(gate[1], deadlines, bytes) == bytes, "release SMP workers");
+  close(gate[1]);
+
+  for (int i = 0; i < workers; i++) {
+    struct smp_result sample;
+    check(read(done[0], &sample, sizeof(sample)) == sizeof(sample), "read SMP result");
+    check(sample.index >= 0 && sample.index < workers &&
+          !(completed & (1U << sample.index)) && sample.ticks > 0,
+          "each SMP worker made progress exactly once");
+    completed |= 1U << sample.index;
+    total_ticks += sample.ticks;
+  }
+  close(done[0]);
+  for (int i = 0; i < workers; i++) {
+    int status;
+    check(wait(&status) > 0 && status == 0, "SMP worker exit");
+  }
+  printf("CFS SMP: %d workers, %lu CPU ticks in %d wall ticks\n",
+         workers, total_ticks, duration);
+  check(total_ticks > duration * 3 / 2, "workers used more than one CPU");
+  printf("cfstest smp: PASS\n");
+}
+
 int
 main(int argc, char **argv)
 {
+  if (argc == 3 && strcmp(argv[1], "smp") == 0) {
+    int cpus = atoi(argv[2]);
+    check(cpus >= 2 && cpus <= NCPU, "usage: cfstest smp CPUS (at least 2)");
+    multicore(cpus);
+    exit(0);
+  }
   check(argc <= 2 && (argc == 1 || strcmp(argv[1], "rr") == 0),
-        "usage: cfstest [rr]");
+        "usage: cfstest [rr | smp CPUS]");
   int rr = argc == 2;
   int pid = getpid();
   check(setnice(0, 0) == -1 && setnice(2147483647, 0) == -1 &&

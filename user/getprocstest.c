@@ -66,7 +66,8 @@ main(void)
   check(getprocs((struct pinfo *)~(uint64)0, 1) == -1, "invalid address");
   char *end = sbrk(0);
   check(sbrk(4096) == end, "allocate range test page");
-  unsigned char *partial = (unsigned char *)end + 4096 - sizeof(struct pinfo) / 2;
+  unsigned char *partial =
+    (unsigned char *)end + 4096 - sizeof(struct pinfo) / 2;
   *partial = 0xa5;
   check(getprocs((struct pinfo *)partial, 1) == -1 && *partial == 0xa5,
         "partial buffer fails without writing the valid prefix");

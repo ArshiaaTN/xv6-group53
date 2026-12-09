@@ -13,9 +13,9 @@ extern struct proc proc[NPROC];
 // Integer weights for the 40 nice levels, indexed from NICE_MIN.
 static const uint nice_weights[] = {
   88761, 71755, 56483, 46273, 36291, 29154, 23254, 18705, 14949, 11916,
-   9548,  7620,  6100,  4904,  3906,  3121,  2501,  1991,  1586,  1277,
-   1024,   820,   655,   526,   423,   335,   272,   215,   172,   137,
-    110,    87,    70,    56,    45,    36,    29,    23,    18,    15,
+  9548,  7620,  6100,  4904,  3906,  3121,  2501,  1991,  1586,  1277,
+  1024,  820,   655,   526,   423,   335,   272,   215,   172,   137,
+  110,   87,    70,    56,    45,    36,    29,    23,    18,    15,
 };
 
 int
@@ -37,7 +37,7 @@ setnice(int pid, int nice)
 }
 
 #if defined(SCHED_MLFQ)
-#define RR_QUANTUM 5
+#define RR_QUANTUM  5
 #define AGING_TICKS 800
 
 // Serialize choices across CPUs. Process metadata is still protected by p->lock.
@@ -144,7 +144,9 @@ policy_pick(void)
         }
         if (p->queue == 2) {
           struct candidate next = {
-            .index = i, .burst = p->burst_time, .confidence = p->confidence,
+            .index = i,
+            .burst = p->burst_time,
+            .confidence = p->confidence,
 #ifdef MLFQ_TRACE
             .pid = p->pid,
 #endif
@@ -156,7 +158,8 @@ policy_pick(void)
           }
           sjf[pos] = next;
         } else if (first_index < 0 || p->entered_at < first_tick ||
-                   (p->entered_at == first_tick && p->queue_order < first_order)) {
+                   (p->entered_at == first_tick &&
+                    p->queue_order < first_order)) {
           first_tick = p->entered_at;
           first_order = p->queue_order;
           first_index = i;
@@ -165,7 +168,8 @@ policy_pick(void)
       release(&p->lock);
     }
 
-    if (index == -2 || version != __atomic_load_n(&ready_version, __ATOMIC_SEQ_CST))
+    if (index == -2 ||
+        version != __atomic_load_n(&ready_version, __ATOMIC_SEQ_CST))
       continue;
 
     if (nsjf) {
@@ -181,8 +185,8 @@ policy_pick(void)
         pos++;
       }
 #ifdef MLFQ_TRACE
-      printk("mlfq: sjf pick pid=%d fallback=%d\n",
-             sjf[pos].pid, nsjf > 1 && pos + 1 == nsjf);
+      printk("mlfq: sjf pick pid=%d fallback=%d\n", sjf[pos].pid,
+             nsjf > 1 && pos + 1 == nsjf);
 #endif
       index = sjf[pos].index;
       queue = 2;
@@ -215,8 +219,10 @@ policy_age(void)
     if (p->state == RUNNABLE)
       p->wait_ticks++;
 #ifdef MLFQ_TRACE
-    if (p->state == RUNNABLE && p->queue > 1 && p->wait_ticks == AGING_TICKS - 1)
-      printk("mlfq: pid=%d queue=%d wait=%u\n", p->pid, p->queue, p->wait_ticks);
+    if (p->state == RUNNABLE && p->queue > 1 &&
+        p->wait_ticks == AGING_TICKS - 1)
+      printk("mlfq: pid=%d queue=%d wait=%u\n", p->pid, p->queue,
+             p->wait_ticks);
 #endif
     if (p->state == RUNNABLE && p->queue > 1 && p->wait_ticks >= AGING_TICKS) {
       p->queue--;
@@ -224,8 +230,8 @@ policy_age(void)
       record_entry(p);
       policy_publish();
 #ifdef MLFQ_TRACE
-      printk("mlfq: pid=%d promoted to queue=%d after %d ticks\n",
-             p->pid, p->queue, AGING_TICKS);
+      printk("mlfq: pid=%d promoted to queue=%d after %d ticks\n", p->pid,
+             p->queue, AGING_TICKS);
 #endif
     }
     release(&p->lock);
@@ -276,8 +282,8 @@ setburst(int burst, int confidence)
 
 #elif defined(SCHED_CFS)
 
-#define CFS_PERIOD 12
-#define CFS_MIN_GRAN 2
+#define CFS_PERIOD     12
+#define CFS_MIN_GRAN   2
 #define VRUNTIME_SCALE 1000
 
 static struct spinlock choice_lock;
@@ -288,10 +294,23 @@ policy_init(void)
   initlock(&choice_lock, "scheduler choice");
 }
 
-void policy_new(struct proc *p) {}
-void policy_age(void) {}
-void policy_publish(void) {}
-int setburst(int burst, int confidence) { return -1; }
+void
+policy_new(struct proc *p)
+{
+}
+void
+policy_age(void)
+{
+}
+void
+policy_publish(void)
+{
+}
+int
+setburst(int burst, int confidence)
+{
+  return -1;
+}
 
 uint64
 policy_floor(void)
@@ -326,9 +345,8 @@ policy_pick(void)
     acquire(&p->lock);
     if (p->state == RUNNABLE || p->state == RUNNING)
       total_weight += p->weight;
-    if (p->state == RUNNABLE &&
-        (!best || p->vruntime < min ||
-         (p->vruntime == min && p->pid < first_pid))) {
+    if (p->state == RUNNABLE && (!best || p->vruntime < min ||
+                                 (p->vruntime == min && p->pid < first_pid))) {
       best = p;
       min = p->vruntime;
       first_pid = p->pid;
@@ -338,7 +356,8 @@ policy_pick(void)
   }
   if (best) {
     acquire(&best->lock);
-    uint budget = (CFS_PERIOD * selected_weight + total_weight / 2) / total_weight;
+    uint budget =
+      (CFS_PERIOD * selected_weight + total_weight / 2) / total_weight;
     best->slice_budget = budget < CFS_MIN_GRAN ? CFS_MIN_GRAN : budget;
   }
   release(&choice_lock);
@@ -359,13 +378,40 @@ policy_tick(void)
 
 #else
 
-void policy_init(void) {}
-void policy_new(struct proc *p) {}
-void policy_ready(struct proc *p, uint64 floor) {}
-void policy_publish(void) {}
-uint64 policy_floor(void) { return 0; }
-void policy_age(void) {}
-void policy_tick(void) { yield(); }
-int setburst(int burst, int confidence) { return -1; }
+void
+policy_init(void)
+{
+}
+void
+policy_new(struct proc *p)
+{
+}
+void
+policy_ready(struct proc *p, uint64 floor)
+{
+}
+void
+policy_publish(void)
+{
+}
+uint64
+policy_floor(void)
+{
+  return 0;
+}
+void
+policy_age(void)
+{
+}
+void
+policy_tick(void)
+{
+  yield();
+}
+int
+setburst(int burst, int confidence)
+{
+  return -1;
+}
 
 #endif

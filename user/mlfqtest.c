@@ -32,6 +32,7 @@ work_until(int end)
   while (uptime() < end)
     for (int i = 0; i < 8192; i++)
       work++;
+  (void)work;
 }
 
 struct observation {
@@ -83,12 +84,12 @@ scenario(int cpus, int duration, int expected_queue, int mixed)
   for (int i = 0; i < 3; i++) {
     struct pinfo p = lookup(jobs[i]);
     check(p.queue == 3 && p.burst_time == bursts[i] &&
-          p.confidence == confidence[i],
+            p.confidence == confidence[i],
           "worker starts in FCFS with configured SJF parameters");
     check(p.wait_ticks == 0, "ready or sleeping worker has no aged wait");
   }
-  printf("test workers queue=%d pids=%d,%d,%d\n",
-         expected_queue, jobs[0], jobs[1], jobs[2]);
+  printf("test workers queue=%d pids=%d,%d,%d\n", expected_queue, jobs[0],
+         jobs[1], jobs[2]);
 
   int deadline = uptime() + duration;
   for (int i = 0; i < cpus; i++) {
@@ -128,8 +129,8 @@ scenario(int cpus, int duration, int expected_queue, int mixed)
     check(wait(&status) > 0 && status == 0, "worker exit");
   }
   for (int i = 0; i < 3; i++)
-    printf("worker %d burst=%d queue=%d\n", results[i].id, bursts[results[i].id],
-           results[i].queue);
+    printf("worker %d burst=%d queue=%d\n", results[i].id,
+           bursts[results[i].id], results[i].queue);
 }
 
 static void
@@ -163,7 +164,8 @@ fcfs_reentry(void)
   close(order[1]);
   char first, second;
   check(read(order[0], &first, 1) == 1 && read(order[0], &second, 1) == 1 &&
-        first == 'N' && second == 'O', "FCFS uses latest queue entry");
+          first == 'N' && second == 'O',
+        "FCFS uses latest queue entry");
   close(order[0]);
   for (int i = 0; i < 2; i++)
     check(wait(&status) > 0 && status == 0, "FCFS reentry child exit");

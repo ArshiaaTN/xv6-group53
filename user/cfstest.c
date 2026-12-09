@@ -73,6 +73,7 @@ placement_and_tie(void)
   while (uptime() < end)
     for (int i = 0; i < 8192; i++)
       work++;
+  (void)work;
 
   uint64 floor = lookup(getpid()).vruntime;
   check(floor > asleep.vruntime, "running process advanced beyond sleeper");
@@ -92,13 +93,15 @@ placement_and_tie(void)
   check(woke == born, "contenders have equal virtual runtime");
   int first, second;
   check(read(order[0], &first, sizeof(first)) == sizeof(first) &&
-        read(order[0], &second, sizeof(second)) == sizeof(second), "CFS order");
+          read(order[0], &second, sizeof(second)) == sizeof(second),
+        "CFS order");
   check(first == older && second == newer, "equal vruntime uses lower PID");
   close(order[0]);
   for (int i = 0; i < 2; i++)
     check(wait(&status) > 0 && status == 0, "placement child exit");
-  printf("CFS placement: old=%lu floor=%lu woke=%lu fork=%lu; tie=%d before %d\n",
-         asleep.vruntime, floor, woke, born, first, second);
+  printf(
+    "CFS placement: old=%lu floor=%lu woke=%lu fork=%lu; tie=%d before %d\n",
+    asleep.vruntime, floor, woke, born, first, second);
 }
 
 static void
@@ -131,11 +134,13 @@ multicore(int cpus)
       while (uptime() < end)
         for (int j = 0; j < 8192; j++)
           work++;
+      (void)work;
       uint64 finish = lookup(self).vruntime;
       check(finish > start, "SMP worker advanced vruntime");
       // Workers keep nice=0, so 1000 units of vruntime equal one CPU tick.
       struct smp_result sample = {i, (finish - start) / 1000};
-      check(write(done[1], &sample, sizeof(sample)) == sizeof(sample), "SMP result");
+      check(write(done[1], &sample, sizeof(sample)) == sizeof(sample),
+            "SMP result");
       exit(0);
     }
   }
@@ -156,9 +161,10 @@ multicore(int cpus)
 
   for (int i = 0; i < workers; i++) {
     struct smp_result sample;
-    check(read(done[0], &sample, sizeof(sample)) == sizeof(sample), "read SMP result");
+    check(read(done[0], &sample, sizeof(sample)) == sizeof(sample),
+          "read SMP result");
     check(sample.index >= 0 && sample.index < workers &&
-          !(completed & (1U << sample.index)) && sample.ticks > 0,
+            !(completed & (1U << sample.index)) && sample.ticks > 0,
           "each SMP worker made progress exactly once");
     completed |= 1U << sample.index;
     total_ticks += sample.ticks;
@@ -168,8 +174,8 @@ multicore(int cpus)
     int status;
     check(wait(&status) > 0 && status == 0, "SMP worker exit");
   }
-  printf("CFS SMP: %d workers, %lu CPU ticks in %d wall ticks\n",
-         workers, total_ticks, duration);
+  printf("CFS SMP: %d workers, %lu CPU ticks in %d wall ticks\n", workers,
+         total_ticks, duration);
   check(total_ticks > duration * 3 / 2, "workers used more than one CPU");
   printf("cfstest smp: PASS\n");
 }
@@ -188,9 +194,10 @@ main(int argc, char **argv)
   int rr = argc == 2;
   int pid = getpid();
   check(setnice(0, 0) == -1 && setnice(2147483647, 0) == -1 &&
-        setnice(pid, -21) == -1 && setnice(pid, 20) == -1, "invalid setnice");
-  check(setnice(pid, -20) == 0 && setnice(pid, 19) == 0 &&
-        setnice(pid, 0) == 0, "valid nice endpoints");
+          setnice(pid, -21) == -1 && setnice(pid, 20) == -1,
+        "invalid setnice");
+  check(setnice(pid, -20) == 0 && setnice(pid, 19) == 0 && setnice(pid, 0) == 0,
+        "valid nice endpoints");
   if (!rr)
     placement_and_tie();
 
@@ -214,7 +221,8 @@ main(int argc, char **argv)
         for (int j = 0; j < 8192; j++)
           iterations++;
       struct result sample = {i, iterations};
-      check(write(done[1], &sample, sizeof(sample)) == sizeof(sample), "result");
+      check(write(done[1], &sample, sizeof(sample)) == sizeof(sample),
+            "result");
       exit(0);
     }
   }
@@ -234,7 +242,8 @@ main(int argc, char **argv)
   uint64 counts[2] = {0, 0};
   for (int i = 0; i < 2; i++) {
     struct result sample;
-    check(read(done[0], &sample, sizeof(sample)) == sizeof(sample), "read sample");
+    check(read(done[0], &sample, sizeof(sample)) == sizeof(sample),
+          "read sample");
     check(sample.index >= 0 && sample.index < 2 && counts[sample.index] == 0,
           "distinct worker sample");
     counts[sample.index] = sample.iterations;
@@ -245,9 +254,10 @@ main(int argc, char **argv)
   check(counts[0] > 0 && counts[1] > 0, "both children received CPU time");
 
   uint64 ratio = (100 * counts[0] + counts[1] / 2) / counts[1];
-  printf("nice=0: %lu iterations; nice=5: %lu iterations\n", counts[0], counts[1]);
-  printf("%s ratio x100: %lu (expected about %d)\n",
-         rr ? "RR" : "CFS", ratio, rr ? 100 : 306);
+  printf("nice=0: %lu iterations; nice=5: %lu iterations\n", counts[0],
+         counts[1]);
+  printf("%s ratio x100: %lu (expected about %d)\n", rr ? "RR" : "CFS", ratio,
+         rr ? 100 : 306);
   check(rr ? (ratio >= 80 && ratio <= 125) : (ratio >= 250 && ratio <= 370),
         "weighted share; boot with one CPU and the matching scheduler");
   printf("cfstest: PASS\n");

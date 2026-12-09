@@ -26,7 +26,8 @@ extern char trampoline[]; // trampoline.S
 // must be acquired before any p->lock.
 struct spinlock wait_lock;
 
-_Static_assert(NPROC * sizeof(struct pinfo) <= PGSIZE, "pinfo buffer too large");
+_Static_assert(NPROC * sizeof(struct pinfo) <= PGSIZE,
+               "pinfo buffer too large");
 
 int
 getprocs(uint64 dst, int max)
